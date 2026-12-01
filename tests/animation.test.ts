@@ -22,19 +22,20 @@ test('terminal sprite is repainted by blit: idle breathes and blinks, other mood
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
+  // The first blink and the first breath each come within six seconds, at no fixed time.
   let ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await clock.advance(125 * 24)
+  await clock.advance(12000)
   expect(blits.length).toBeGreaterThan(20)
   expect(blits[0]).toMatchObject({ requestId: 'above-prompt', key: 'ditto-sprite' })
-  const idle = new Set(blits.map(b => b.cells)).size
-  expect(idle).toBeGreaterThan(2)
+  expect(new Set(blits.map(b => b.cells)).size).toBeGreaterThan(2)
   await ui.unmount()
 
+  // On top of that, standing, squatting and hopping, each with the glyphs on and off.
   blits.length = 0
   await $.turn.start({ text: 'go', turnId: 't1' })
   ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   await clock.advance(125 * 24)
-  expect(new Set(blits.map(b => b.cells)).size).toBeGreaterThan(idle)
+  expect(new Set(blits.map(b => b.cells)).size).toBeGreaterThan(3)
   await ui.unmount()
 })
 
@@ -50,7 +51,7 @@ test('desktop svg: idle only blinks, other moods hop and twinkle', KOREAN, async
     // An image, so a new SVG never blanks a frame while it loads.
     expect(svg.isInteractive).toBe(false)
     expect(svg.source).not.toContain('<animateTransform')
-    expect(svg.source).toContain('<animate attributeName="opacity" values="0;1;0"')
+    expect(svg.source).toMatch(BLINK)
     await ui.unmount()
   }
   await $.turn.start({ text: 'go', turnId: 't1' })
@@ -127,8 +128,36 @@ test('desktop svg: every mood breathes between a resting and a risen frame, each
     expect(breaths).toBe(2)
     // The resting frame shows before the animations start, so a new SVG never draws an empty Ditto.
     expect(source.split('<g visibility="visible">').length - 1).toBe(1)
-    expect(source.split('values="0;1;0"').length - 1).toBe(breaths)
-    expect(source).toContain('dur="10.0s"')
+    expect(source.match(new RegExp(BLINK, 'g'))?.length).toBe(breaths)
     await ui.unmount()
   }
+})
+
+// The lids' animation through the minute's schedule: shut, then open, again and again.
+const BLINK = /<animate attributeName="opacity" values="0;1;0;[^"]*" keyTimes="[^"]*" dur="60.0s"/
+
+// The seconds at which an animation through the minute's schedule turns to `value`.
+function startsOf(source: string, attribute: string, value: string) {
+  const [, values = '', times = ''] = source.match(
+    new RegExp(`attributeName="${attribute}" values="([^"]*)" keyTimes="([^"]*)" dur="60.0s"`),
+  ) ?? []
+  const at = times.split(';').map(t => Number(t) * 60)
+  return values.split(';').flatMap((v, i) => (v === value ? [at[i] ?? 0] : []))
+}
+
+test('desktop svg: Ditto blinks and breathes at uneven gaps through each minute', KOREAN, async ($, on) => {
+  on('command.register', () => ({ value: { command: 'ditto' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const source = ((await ui.find({ type: 'Svg' }))?.props as { source: string }).source
+  await ui.unmount()
+
+  const gaps = (starts: number[]) => new Set(starts.slice(1).map((s, i) => (s - (starts[i] ?? 0)).toFixed(3)))
+  const blinks = startsOf(source, 'opacity', '1')
+  const breaths = startsOf(source, 'visibility', 'visible').filter(s => s > 0)
+  expect(blinks.length).toBeGreaterThan(5)
+  expect(gaps(blinks).size).toBeGreaterThan(1)
+  expect(breaths.length).toBeGreaterThan(2)
+  expect(gaps(breaths).size).toBeGreaterThan(1)
 })

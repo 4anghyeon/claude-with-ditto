@@ -17,7 +17,7 @@ function kindOf(source: string) {
   if (source.includes('repeatCount="1"')) return source.split('<g visibility="').length - 1 === 4 ? 'turn' : 'transition'
   if (source.includes('#c8dcff')) return 'sleep'
   if (source.includes('<animateTransform')) return 'other'
-  if (source.includes('<animate attributeName="opacity" values="0;1;0"')) return 'idle'
+  if (source.includes('<animate attributeName="opacity" values="0;1;0;')) return 'idle'
   if (source.includes('attributeName="visibility"')) return 'action'
   return 'other'
 }

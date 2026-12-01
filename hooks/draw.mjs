@@ -106,14 +106,6 @@ function poseMood(layer, facing, gaze, held) {
   return { body, props, extras, eyes: new Set(eyes.map(([r, c]) => key(r, c))), stretchRow: layer.stretchRow };
 }
 
-// One breath every ten seconds: the upper body rises a pixel, holds for half a second and settles. It rises
-// between hops, on ground beats of the bounce, since a hop and a breath at once lift the tip of the head out
-// of the canvas. Ten seconds is a whole number of hops, so the two never drift into each other.
-const BREATH_TICKS = 10000 / FRAME_MS;
-const RISE_FROM = 5;
-const RISE_UNTIL = 9;
-const BREATH = Array.from({ length: BREATH_TICKS }, (_, i) => (i >= RISE_FROM && i < RISE_UNTIL ? 1 : 0));
-
 // The body and eyes partway through a breath. Rising repeats the last row above the shadow along the
 // bottom, so everything above it, eyes and arms too, lifts while the shadow and the bottom stay as they are.
 function breathe(parts, rise) {
@@ -144,16 +136,61 @@ function squat(parts, width) {
   return spread(squash(parts, 1), 1, width);
 }
 
-// The frame for one tick: squatting before and after the hop and up off the ground on it, eyes shut on the
+// A minute of blinks and breaths at uneven gaps, drawn when the module loads and played over and over, so
+// neither comes round on a beat the eye can learn. A minute is a whole number of hops, so each breath keeps
+// to the same beats of the hop on every pass.
+const SCHEDULE_TICKS = 60000 / FRAME_MS;
+const BLINK_GAP_TICKS = [2000 / FRAME_MS, 6000 / FRAME_MS];
+const DOUBLE_BLINK_CHANCE = 0.2;
+const BREATH_GAP_TICKS = [6000 / FRAME_MS, 12000 / FRAME_MS];
+const BREATH_HOLD_TICKS = 500 / FRAME_MS;
+
+// The ticks Ditto's eyes are shut: one tick a blink, and now and then a second blink after one open tick.
+// Blinks skip the squats, whose body has no lids to close.
+const BLINKS = blinkSchedule();
+
+// 1 on the ticks the upper body is risen: each breath rises a pixel, holds for half a second and settles.
+// A breath fits whole between one hop's landing and the next one's squat, since a hop and a breath at once
+// lift the tip of the head out of the canvas.
+const BREATH = breathSchedule();
+
+function blinkSchedule() {
+  const blinks = new Set();
+  const open = (tick) => SQUAT[tick % HOP.length] === 0;
+  for (let tick = randomInt(...BLINK_GAP_TICKS); tick < SCHEDULE_TICKS - BLINK_GAP_TICKS[0]; tick += randomInt(...BLINK_GAP_TICKS)) {
+    while (!open(tick)) tick += 1;
+    blinks.add(tick);
+    if (Math.random() < DOUBLE_BLINK_CHANCE && open(tick + 2)) blinks.add(tick + 2);
+  }
+  return blinks;
+}
+
+function breathSchedule() {
+  const breath = new Array(SCHEDULE_TICKS).fill(0);
+  const grounded = (beat) =>
+    Array.from({ length: BREATH_HOLD_TICKS }, (_, k) => (beat + k) % HOP.length)
+      .every((b) => HOP[b] === 0 && SQUAT[b] === 0);
+  // The first breath comes after half a gap, so a fresh Ditto does not wait long to breathe.
+  for (let tick = randomInt(BREATH_GAP_TICKS[0] / 2, BREATH_GAP_TICKS[1] / 2); ; tick += randomInt(...BREATH_GAP_TICKS)) {
+    while (!grounded(tick % HOP.length)) tick += 1;
+    if (tick + BREATH_HOLD_TICKS >= SCHEDULE_TICKS) return breath;
+    breath.fill(1, tick, tick + BREATH_HOLD_TICKS);
+  }
+}
+
+function randomInt(min, max) {
+  return Math.round(min + Math.random() * (max - min));
+}
+
+// The frame for one tick: squatting before and after the hop and up off the ground on it, eyes shut on a
 // blink, glyphs on their beat.
 function frameKey(tick, bounces) {
-  const i = tick % TIMING.cycle;
   const beat = tick % HOP.length;
   return {
     lifted: bounces && HOP[beat] === 1,
     squatting: bounces && SQUAT[beat] === 1,
-    blinking: i === TIMING.blinkFrame,
-    extrasOn: i % TIMING.extrasPeriod < TIMING.extrasOn,
+    blinking: BLINKS.has(tick % SCHEDULE_TICKS),
+    extrasOn: tick % TIMING.extrasPeriod < TIMING.extrasOn,
   };
 }
 
@@ -197,8 +234,7 @@ function drawMood(mood, facing, gaze, tool) {
     rows: Math.ceil(height / 2),
     cellsAt(tick) {
       const frame = frameKey(tick, mood.bounces);
-      // A squat and a breath share a ground beat now and then; the squat wins.
-      const rise = frame.squatting ? 0 : BREATH[tick % BREATH.length];
+      const rise = BREATH[tick % SCHEDULE_TICKS];
       const id = `${frame.lifted} ${frame.squatting} ${frame.blinking} ${frame.extrasOn} ${rise}`;
       const parts = frame.squatting ? squatting : breaths[rise];
       if (!frames.has(id)) frames.set(id, encodeCells(composeMood(parts, width, height, frame)));
@@ -438,21 +474,16 @@ function svgElement(source, width, height) {
 // so a new SVG never draws an empty Ditto.
 function moodSvg(mood, parts) {
   const { width, height } = mood.desktop;
-  const { cycle, blinkFrame, extrasOn, extrasPeriod, frameMs, lift } = TIMING;
+  const { extrasOn, extrasPeriod, frameMs, lift } = TIMING;
   const up = HOP.indexOf(1) / HOP.length;
   const down = (HOP.lastIndexOf(1) + 1) / HOP.length;
-  const times = `0;${(RISE_FROM / BREATH_TICKS).toFixed(4)};${(RISE_UNTIL / BREATH_TICKS).toFixed(4)}`;
-  const blink =
-    `<animate attributeName="opacity" values="0;1;0" keyTimes="0;${(blinkFrame / cycle).toFixed(4)};${((blinkFrame + 1) / cycle).toFixed(4)}" ` +
-    `dur="${seconds(cycle * frameMs)}s" calcMode="discrete" repeatCount="indefinite"/>`;
+  const blink = scheduled("opacity", (tick) => (BLINKS.has(tick) ? 1 : 0));
   const breaths = [0, 1].map((rise) => {
     const breath = breathe(parts, rise);
     const lids = new Map([...breath.eyes].map((cell) => [cell, COLOURS.body]));
-    const values = rise ? "hidden;visible;hidden" : "visible;hidden;visible";
     return (
       `<g visibility="${rise ? "hidden" : "visible"}">${rects(breath.body)}<g opacity="0">${rects(lids)}${blink}</g>` +
-      `<animate attributeName="visibility" values="${values}" keyTimes="${times}" dur="${seconds(BREATH.length * frameMs)}s" ` +
-      `calcMode="discrete" repeatCount="indefinite"/></g>`
+      `${scheduled("visibility", (tick) => (BREATH[tick] === rise ? "visible" : "hidden"))}</g>`
     );
   });
   const hop = mood.bounces
@@ -475,6 +506,23 @@ function moodSvg(mood, parts) {
     `dur="${seconds(extrasPeriod * frameMs)}s" calcMode="discrete" repeatCount="indefinite"/></g>` +
     `</svg>`;
   return svgElement(source, width, height);
+}
+
+// An attribute set to each tick's value through the minute's schedule, over and over. Only the ticks where
+// the value changes are written.
+function scheduled(attribute, valueAt) {
+  const values = [];
+  const times = [];
+  for (let tick = 0; tick < SCHEDULE_TICKS; tick++) {
+    const value = valueAt(tick);
+    if (tick > 0 && value === values.at(-1)) continue;
+    values.push(value);
+    times.push((tick / SCHEDULE_TICKS).toFixed(4));
+  }
+  return (
+    `<animate attributeName="${attribute}" values="${values.join(";")}" keyTimes="${times.join(";")}" ` +
+    `dur="${seconds(SCHEDULE_TICKS * TIMING.frameMs)}s" calcMode="discrete" repeatCount="indefinite"/>`
+  );
 }
 
 // The opacity of a group on each beat of the hop, over and over.
