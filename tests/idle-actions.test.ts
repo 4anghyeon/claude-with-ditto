@@ -11,10 +11,10 @@ const BAND = {
   props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 80, scroll: { offset: 0, bodyRows: 20 }, view: {} },
 } as const
 
-// Only sleep has the floating Z, only the moods blink (and all but idle hop), and an action just swaps
-// whole frames.
+// A change of mood and a turn play once, the turn in four frames. Only sleep has the floating Z, only the
+// moods blink (and all but idle hop), and an action just swaps whole frames.
 function kindOf(source: string) {
-  if (source.includes('repeatCount="1"')) return 'transition'
+  if (source.includes('repeatCount="1"')) return source.split('<g visibility="').length - 1 === 4 ? 'turn' : 'transition'
   if (source.includes('#c8dcff')) return 'sleep'
   if (source.includes('<animateTransform')) return 'other'
   if (source.includes('<animate attributeName="opacity" values="0;1;0"')) return 'idle'
@@ -55,7 +55,7 @@ test('while idle Ditto does a short action now and then, then falls asleep after
     }
     await clock.advance(125)
   }
-  expect(seen.every(name => name === 'idle' || name === 'action')).toBe(true)
+  expect(seen.every(name => name === 'idle' || name === 'action' || name === 'turn')).toBe(true)
 
   // An action that is still playing at the minute finishes first, then Ditto turns to stone for a second.
   await clock.advance(7000)

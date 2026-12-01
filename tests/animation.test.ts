@@ -63,6 +63,55 @@ test('desktop svg: idle only blinks, other moods hop and twinkle', KOREAN, async
   await ui.unmount()
 })
 
+// The most cells any one row of a terminal frame fills. Each cell is three 32-bit words: its character,
+// then its colours, and a space is an empty cell. Every mood's sprite is 19 columns wide.
+function widestRow(cells: string) {
+  const words = new DataView(Uint8Array.from(atob(cells), ch => ch.charCodeAt(0)).buffer)
+  const columns = 19
+  let widest = 0
+  for (let row = 0; row * columns * 12 < words.byteLength; row++) {
+    let filled = 0
+    for (let column = 0; column < columns; column++) {
+      if (words.getUint32((row * columns + column) * 12, true) !== 0x20) filled++
+    }
+    widest = Math.max(widest, filled)
+  }
+  return widest
+}
+
+test('a hopping Ditto squats on the beats right before and after each hop, on both surfaces', KOREAN, async ($, on) => {
+  const clock = mock.clock(on)
+  const blits: string[] = []
+  on('ui.blit', (_, e) => {
+    blits.push((e as { cells: string }).cells)
+    return { value: {} }
+  })
+  on('command.register', () => ({ value: { command: 'ditto' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  // Past the change from idle to thinking.
+  await clock.advance(1000)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  blits.length = 0
+  await clock.advance(125 * 16)
+  // A squat is a column wider than Ditto standing or hopping: two of the sixteen beats of one hop.
+  const widths = blits.map(widestRow)
+  expect(widths.filter(w => w > Math.min(...widths)).length).toBe(2)
+  await ui.unmount()
+
+  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const source = ((await desktop.find({ type: 'Svg' }))?.props as { source: string }).source
+  expect(source).toContain('<g opacity="0">')
+  // A hop every two seconds, so half the beats stay on the ground.
+  expect(source).toContain('values="0;1;0;0;0;1;0;0;0;0;0;0;0;0;0;0"')
+  expect(source).toContain('values="1;0;1;1;1;0;1;1;1;1;1;1;1;1;1;1"')
+  expect(source).toContain('type="translate" values="0 0;0 -1;0 0" keyTimes="0;0.1250;0.3125" dur="2.0s"')
+  await desktop.unmount()
+})
+
 test('desktop svg: every mood breathes between a resting and a risen frame, each with lids that blink', KOREAN, async ($, on) => {
   const clock = mock.clock(on)
   on('command.register', () => ({ value: { command: 'ditto' } }))

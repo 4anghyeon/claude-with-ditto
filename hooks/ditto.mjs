@@ -2,13 +2,13 @@
 // /ditto <message> sends a pair-programming question to the current session, answered in Ditto's voice.
 
 import { LOCALES } from "./locales.mjs";
-import { drawSprite, FRAME_MS, terminalFrame, TRANSITION_MS } from "./draw.mjs";
+import { drawSprite, FRAME_MS, terminalFrame, TRANSITION_MS, TURN_MS } from "./draw.mjs";
 import { IDLE_ACTIONS } from "./sprites.mjs";
 
 const SPRITE_KEY = "ditto-sprite";
 
 // The terminal band the animation repaints; cleared when the band is gone.
-const animation = { requestId: undefined, sprite: undefined, action: undefined, transition: undefined, tick: 0 };
+const animation = { requestId: undefined, sprite: undefined, action: undefined, transition: undefined, turn: undefined, tick: 0 };
 
 const STATE = { plugin: "ditto", key: "state" };
 
@@ -153,12 +153,15 @@ export function register(on, options) {
     // so pick by surface.
     const sprite = drawSprite({ ...state, prop: propFor(state) });
     if (e.surface === "terminal") {
-      // An idle action or a change of mood plays from its first frame.
-      if (animation.action !== state.action || animation.transition !== state.transition) animation.tick = 0;
+      // An idle action, a change of mood or a turn plays from its first frame. A turn's end does not
+      // restart the clock, so Ditto keeps the beat it turned on.
+      const turnStarts = state.turn !== undefined && animation.turn !== state.turn;
+      if (animation.action !== state.action || animation.transition !== state.transition || turnStarts) animation.tick = 0;
       animation.requestId = e.requestId;
       animation.sprite = sprite;
       animation.action = state.action;
       animation.transition = state.transition;
+      animation.turn = state.turn;
     }
     const art = e.surface === "terminal"
       ? [elements.Raster({ key: SPRITE_KEY, ...terminalFrame(sprite, animation.tick) })]
@@ -434,7 +437,8 @@ function scheduleIdleAction($) {
 }
 
 // In every mood Ditto now and then glances one way and back, and once in a while turns around. A sleeping
-// Ditto keeps still, and the timers carry on so it looks around again once it wakes.
+// Ditto keeps still, and the timers carry on so it looks around again once it wakes. Ditto turns only
+// between idle actions and changes of mood, so a turn never cuts one short.
 const GAZE_MIN_MS = 4000;
 const GAZE_MAX_MS = 8000;
 const TURN_MIN_MS = 15000;
@@ -442,6 +446,7 @@ const TURN_MAX_MS = 30000;
 const GLANCES = ["left", "right", "up"];
 let gazeTimer;
 let turnTimer;
+let turnEndTimer;
 
 function startLooking($) {
   gazeTimer?.cancel();
@@ -464,8 +469,11 @@ function scheduleGaze($) {
 function scheduleTurn($) {
   turnTimer = $.clock.after(randomBetween(TURN_MIN_MS, TURN_MAX_MS), async () => {
     const { value } = await $.state.get(STATE);
-    if (!ASLEEP.has(value?.action)) {
-      await saveState($, { facing: value?.facing === "right" ? "left" : "right" });
+    if (!value?.action && !value?.transition) {
+      const facing = value?.facing ?? "left";
+      await saveState($, { facing: facing === "right" ? "left" : "right", turn: facing });
+      turnEndTimer?.cancel();
+      turnEndTimer = $.clock.after(TURN_MS, () => void saveState($, { turn: undefined }));
     }
     scheduleTurn($);
   });

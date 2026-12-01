@@ -9,6 +9,8 @@ export type DittoState = {
   gaze?: "center" | "left" | "right" | "up";
   /** The mood Ditto is changing from, while the change plays. */
   transition?: DittoMood;
+  /** The way Ditto faced before it turned around, while the turn plays. */
+  turn?: "left" | "right";
   /** The idle action Ditto is playing, by its name in IDLE_ACTIONS. */
   action?: string;
   /** What Ditto says in the message's place for a few seconds after a skill runs. */
