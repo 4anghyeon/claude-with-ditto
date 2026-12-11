@@ -143,3 +143,44 @@ test('the system prompt asks for copy fences on text meant for pasting', KOREAN,
   expect(rule?.scope).toBe('session')
   expect(rule?.text).toContain('````copy')
 })
+
+const copyCommand = ($: Engine, args: string) =>
+  $.command.run({ command: 'ditto', args: `copy ${args}`.trim(), origin: { kind: 'person' }, presentation: { isFullscreen: false, columns: 80 } } as never) as Promise<{ text: string }>
+
+// The transcript /ditto copy reads, newest last.
+function transcript(on: On, rows: { role: 'user' | 'assistant'; text: string }[]) {
+  on('session.messages', () => ({ value: rows.map(row => ({ ...row, toolUses: [] })) }) as never)
+}
+
+test('/ditto copy copies the one copy block of the newest reply that has any', KOREAN, async ($, on) => {
+  const seen = clipboard(on, true)
+  transcript(on, [
+    { role: 'assistant', text: '```copy\n예전 것\n```' },
+    { role: 'user', text: '다시 써줘' },
+    { role: 'assistant', text: PR },
+    { role: 'assistant', text: '다른 말' },
+  ])
+  expect((await copyCommand($, '')).text).toBe('클립보드에 복사했어요.')
+  expect(seen.surface).toEqual(['## 요약\n```ts\nconst a = 1\n```'])
+})
+
+test('/ditto copy <n> picks one of several blocks, and asks for a number without one', KOREAN, async ($, on) => {
+  const seen = clipboard(on, true)
+  transcript(on, [{ role: 'assistant', text: '```copy\n제목\n```\n\n```copy\n본문\n```' }])
+  expect((await copyCommand($, '')).text).toBe('최근 답변에 copy 블록이 2개 있어요. /ditto copy <1~2>로 번호를 골라 주세요.')
+  expect((await copyCommand($, '3')).text).toContain('2개 있어요')
+  expect((await copyCommand($, '2')).text).toBe('2번 copy 블록을 클립보드에 복사했어요.')
+  expect(seen.surface).toEqual(['본문'])
+})
+
+test('/ditto copy says so when no reply has a copy block', KOREAN, async ($, on) => {
+  clipboard(on, false, 'linux')
+  transcript(on, [{ role: 'assistant', text: '그냥 답변' }])
+  expect((await copyCommand($, '')).text).toBe('최근 답변에 복사할 copy 블록이 없어요.')
+})
+
+test('/ditto copy reports a failed copy', KOREAN, async ($, on) => {
+  clipboard(on, false, 'linux')
+  transcript(on, [{ role: 'assistant', text: PR }])
+  expect((await copyCommand($, '1')).text).toBe('클립보드에 복사하지 못했어요.')
+})

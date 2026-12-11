@@ -117,6 +117,9 @@ export function register(on, options) {
       const next = LOCALES[await resolveLanguage($, name)];
       return { text: next.languageSet(name, next.languageName) };
     }
+    if (word === "copy") {
+      return { text: await copyFromLatestReply($, name) };
+    }
     if (word === "demo") {
       await startDemo($);
       return { text: text.demoStarted(DEMO_MS / 1000) };
@@ -312,12 +315,32 @@ function numberCopyFences(markdown, blocks) {
   return lines.join("\n");
 }
 
-// Copies through the surface first. Desktop has no clipboard path of its own yet, so on macOS the host's
-// pbcopy takes the text instead; the engine runs on the same machine as the app.
+// How many of the newest transcript rows /ditto copy looks through for a reply with copy fences.
+const COPY_SEARCH_ROWS = 20;
+
+// /ditto copy [n]: copies the nth copy fence of the newest reply that has any; the number may be left
+// out when there is only one. Answers what the command prints.
+async function copyFromLatestReply($, number) {
+  const rows = await $.session.messages({ last: COPY_SEARCH_ROWS }).catch(() => []);
+  const replies = Array.isArray(rows) ? rows.filter((row) => row.role === "assistant") : [];
+  const blocks = replies.map((row) => copyBlocks(String(row.text ?? ""))).findLast((found) => found.length > 0);
+  if (blocks === undefined) return text.copyNone;
+
+  const index = number === undefined && blocks.length === 1 ? 1 : Number(number);
+  if (!Number.isInteger(index) || index < 1 || index > blocks.length) return text.copyWhich(blocks.length);
+  if (!(await copyText($, blocks[index - 1].content))) return text.copyFailed;
+  return blocks.length === 1 ? text.copied : text.copiedNumbered(index);
+}
+
 async function copyToClipboard($, value, surface) {
+  $.ui.toast((await copyText($, value, surface)) ? text.copied : text.copyFailed);
+}
+
+// Copies through the surface first. Desktop has no clipboard path of its own yet, so on macOS the host's
+// pbcopy takes the text instead; the engine runs on the same machine as the app. Says whether it took.
+async function copyText($, value, surface) {
   const { isCopied } = await $.ui.copy({ text: value, surface }).catch(() => ({ isCopied: false }));
-  const copied = isCopied || (await copyWithPbcopy($, value));
-  $.ui.toast(copied ? text.copied : text.copyFailed);
+  return isCopied || copyWithPbcopy($, value);
 }
 
 async function copyWithPbcopy($, value) {
