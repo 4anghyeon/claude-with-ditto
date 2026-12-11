@@ -21,6 +21,11 @@ function personaSection() {
   return { id: "ditto:persona", scope: "session", text: text.persona(text.questionPrefix.trim()).join("\n") };
 }
 
+// Asks the model to fence text meant for pasting, so the reply can offer a copy button for it.
+function copySection() {
+  return { id: "ditto:copy", scope: "session", text: text.copyRule.join("\n") };
+}
+
 // Theme colours, so each one reads well in both the light and the dark theme.
 const MOODS = {
   idle:     { color: "subtle" },
@@ -112,6 +117,9 @@ export function register(on, options) {
       const next = LOCALES[await resolveLanguage($, name)];
       return { text: next.languageSet(name, next.languageName) };
     }
+    if (word === "copy") {
+      return { text: await copyFromLatestReply($, name) };
+    }
     if (word === "demo") {
       await startDemo($);
       return { text: text.demoStarted(DEMO_MS / 1000) };
@@ -129,7 +137,7 @@ export function register(on, options) {
 
   on("prompt.compose", async ($, e, next) => {
     const { sections } = await next(e);
-    return { sections: [...sections, personaSection()] };
+    return { sections: [...sections, personaSection(), copySection()] };
   });
 
   // Every skill run passes here: typed as /name, called by the Skill tool, or preloaded into a subagent.
@@ -137,6 +145,42 @@ export function register(on, options) {
     const result = await next(e);
     await announceSkill($, e.skill);
     return result;
+  });
+
+  // A reply that holds `copy` fences is drawn in pieces, each ending with a fence, and each fence gets
+  // its copy button right under it.
+  on("ui.render", { component: "AssistantMessage" }, async ($, e, next) => {
+    if (e.props?.isSummary) return next(e);
+    const markdown = String(e.props?.text ?? "");
+    const blocks = copyBlocks(markdown);
+    if (blocks.length === 0) return next(e);
+
+    const { Box, Button, Text } = $.ui.resolve(e);
+    // With several fences each one's label carries the number its button does, so the two pair up.
+    const labelled = blocks.length === 1 ? markdown : numberCopyFences(markdown, blocks);
+    const children = [];
+    for (const [i, piece] of splitAfterBlocks(labelled, blocks).entries()) {
+      // Only the first piece draws the bullet that opens the reply.
+      const isFirstOfReply = i === 0 && e.props.isFirstOfReply;
+      children.push(await next({ ...e, props: { ...e.props, text: piece, isFirstOfReply } }));
+      const block = blocks[i];
+      if (block === undefined) continue;
+      const label = blocks.length === 1 ? text.copyButton : text.copyButtonNumbered(i + 1);
+      // A transcript Button holds only text, so the terminal's button is a filled pill in Ditto's colour.
+      // The terminal inverts it under the pointer; a desktop draws its own native button around it.
+      children.push(Box({
+        flexDirection: "row",
+        marginTop: 1,
+        children: [Button({
+          key: `${COPY_KEY}:${i}`,
+          label,
+          plain: true,
+          onPress: (press) => void copyToClipboard($, block.content, press.surface),
+          children: Text({ color: COPY_TEXT_COLOR, backgroundColor: MESSAGE_COLOR, bold: true, children: ` ${label} ` }),
+        })],
+      }));
+    }
+    return Box({ flexDirection: "column", children });
   });
 
   on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
@@ -219,6 +263,91 @@ export function register(on, options) {
       ],
     });
   });
+}
+
+const COPY_KEY = "ditto-copy";
+const COPY_TEXT_COLOR = "#FFFFFF";
+
+// The reply cut after each copy fence's closing line, and what follows the last one if it holds any text.
+function splitAfterBlocks(markdown, blocks) {
+  const lines = markdown.split("\n");
+  const pieces = [];
+  let start = 0;
+  for (const block of blocks) {
+    pieces.push(lines.slice(start, block.closeLine + 1).join("\n").trim());
+    start = block.closeLine + 1;
+  }
+  const rest = lines.slice(start).join("\n").trim();
+  if (rest) pieces.push(rest);
+  return pieces;
+}
+
+// Every closed fence whose info string is `copy`: its contents, and the lines that open and close it.
+// A closing fence needs at least as many backticks as its opening one, so a four-backtick `copy` fence
+// can hold ordinary ``` code blocks.
+function copyBlocks(markdown) {
+  const blocks = [];
+  let open;
+  markdown.split("\n").forEach((line, index) => {
+    if (open === undefined) {
+      const start = /^ {0,3}(`{3,})\s*copy\s*$/.exec(line);
+      if (start) open = { fence: start[1], openLine: index, lines: [] };
+      return;
+    }
+    const end = /^ {0,3}(`{3,})\s*$/.exec(line);
+    if (end && end[1].length >= open.fence.length) {
+      blocks.push({ content: open.lines.join("\n"), openLine: open.openLine, closeLine: index, fence: open.fence });
+      open = undefined;
+    } else {
+      open.lines.push(line);
+    }
+  });
+  return blocks;
+}
+
+// The reply with each copy fence's label numbered as `copy-1`, `copy-2`, ... for the drawing alone.
+// One word, since the transcript labels a fence by the first word of its info string.
+function numberCopyFences(markdown, blocks) {
+  const lines = markdown.split("\n");
+  blocks.forEach((block, i) => {
+    lines[block.openLine] = `${block.fence}copy-${i + 1}`;
+  });
+  return lines.join("\n");
+}
+
+// How many of the newest transcript rows /ditto copy looks through for a reply with copy fences.
+const COPY_SEARCH_ROWS = 20;
+
+// /ditto copy [n]: copies the nth copy fence of the newest reply that has any; the number may be left
+// out when there is only one. Answers what the command prints.
+async function copyFromLatestReply($, number) {
+  const rows = await $.session.messages({ last: COPY_SEARCH_ROWS }).catch(() => []);
+  const replies = Array.isArray(rows) ? rows.filter((row) => row.role === "assistant") : [];
+  const blocks = replies.map((row) => copyBlocks(String(row.text ?? ""))).findLast((found) => found.length > 0);
+  if (blocks === undefined) return text.copyNone;
+
+  const index = number === undefined && blocks.length === 1 ? 1 : Number(number);
+  if (!Number.isInteger(index) || index < 1 || index > blocks.length) return text.copyWhich(blocks.length);
+  if (!(await copyText($, blocks[index - 1].content))) return text.copyFailed;
+  return blocks.length === 1 ? text.copied : text.copiedNumbered(index);
+}
+
+async function copyToClipboard($, value, surface) {
+  $.ui.toast((await copyText($, value, surface)) ? text.copied : text.copyFailed);
+}
+
+// Copies through the surface first. Desktop has no clipboard path of its own yet, so on macOS the host's
+// pbcopy takes the text instead; the engine runs on the same machine as the app. Says whether it took.
+async function copyText($, value, surface) {
+  const { isCopied } = await $.ui.copy({ text: value, surface }).catch(() => ({ isCopied: false }));
+  return isCopied || copyWithPbcopy($, value);
+}
+
+async function copyWithPbcopy($, value) {
+  const { platform } = await $.session.info().catch(() => ({}));
+  if (platform !== "macos") return false;
+  const result = await $.process.run(["pbcopy"], { stdin: value }).catch(() => undefined);
+  return result?.exitCode === 0;
 }
 
 // The prop Ditto holds for the tool it last used this turn, while it is thinking or working.
