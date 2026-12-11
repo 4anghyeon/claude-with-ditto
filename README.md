@@ -67,6 +67,19 @@ claude plugin marketplace remove claude-with-ditto
 - So is the model in use.
 - `/ditto <question>` asks Ditto. The question goes straight to this session, and Claude answers in Ditto's voice with the conversation's context.
 - `/ditto mood <idle|thinking|working|error|done>` sets a face by hand, and `/ditto demo` shows all five in turn, then the four tool props.
+- Text meant for pasting gets a copy button under it.
+
+## Copy to clipboard
+
+Text you will paste elsewhere as is, such as a ticket body or a PR description, gets a **📋 Copy to clipboard** button right under it. Pressing it copies only the text to paste.
+
+<img src="docs/images/copy.png" alt="The copy button under a PR description" width="560">
+
+`/ditto copy [number]` copies a block of the latest reply too. To click the button in the terminal, start Claude Code in its fullscreen layout.
+
+```sh
+CLAUDE_CODE_NO_FLICKER=1 claude
+```
 
 ## Motion
 
@@ -117,13 +130,14 @@ claude --plugin-dir ./claude-with-ditto
 
 ## Security
 
-Besides watching session events and drawing Ditto, the mod does only these three things:
+Besides watching session events and drawing Ditto, the mod does only these things:
 
 - `/ditto <question>` sends the question to the current session.
-- It adds a short section to the system prompt so that questions for Ditto are answered in Ditto's voice.
+- It adds two short sections to the system prompt: one so that questions for Ditto are answered in Ditto's voice, one so that text meant for pasting is wrapped in a copy block.
 - `/ditto lang` saves the mod's own `language` setting.
+- The copy button and `/ditto copy` put a block's text on the clipboard. On macOS, where the surface cannot copy, they run `pbcopy` to do it.
 
-It leaves the prompts you type alone and never blocks or approves tool runs. It reads and writes no files and makes no network requests.
+It leaves the prompts you type alone and never blocks or approves tool runs. It adds buttons to how a reply is drawn but never changes the stored conversation. It reads and writes no files and makes no network requests.
 
 ## License
 
