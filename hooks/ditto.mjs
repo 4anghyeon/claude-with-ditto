@@ -12,6 +12,9 @@ const animation = { requestId: undefined, sprite: undefined, action: undefined, 
 
 const STATE = { plugin: "ditto", key: "state" };
 
+// Bash commands that check the work: they show the thinking face, and the last one's outcome ends the turn.
+const CHECK_COMMAND = /test|lint|typecheck|build|check/i;
+
 // The language's table, picked when the session starts; Korean until then.
 let text = LOCALES.ko;
 const LANGUAGE_OPTIONS = ["auto", "ko", "en"];
@@ -64,33 +67,38 @@ export function register(on, options) {
   on("turn.start", async ($, e, next) => {
     const result = await next(e);
     if (!e.agentId) {
-      await saveState($, { mood: "thinking", lastTool: undefined });
+      await saveState($, { mood: "thinking", lastTool: undefined, checkFailed: undefined });
     }
     return result;
   });
 
   on("tool.call", async ($, e, next) => {
     const tool = String(e.tool ?? "");
+    const isCheck = tool === "Bash" && CHECK_COMMAND.test(String(e.command ?? ""));
 
     // Observe tools only; never block or rewrite them. The mood and the prop change as the tool starts,
     // so Ditto holds the prop while the tool runs.
     if (tool === "Bash") {
-      const command = String(e.command ?? "");
-      const mood = /test|lint|typecheck|build|check/i.test(command) ? "thinking" : "working";
-      await saveState($, { mood, lastTool: tool });
+      await saveState($, { mood: isCheck ? "thinking" : "working", lastTool: tool });
     } else if (["Read", "Glob", "Grep", "WebSearch", "WebFetch"].includes(tool)) {
       await saveState($, { mood: "thinking", lastTool: tool });
     } else if (["Edit", "Write", "NotebookEdit"].includes(tool)) {
       await saveState($, { mood: "working", lastTool: tool });
     }
-    return next(e);
+    const result = await next(e);
+    // The turn's last check decides its ending, so a failure fixed later in the same turn does not count.
+    // A pipe can hide a failed run's exit code, which hiddenRunFailure still catches.
+    if (isCheck && !e.agentId) {
+      await saveState($, { checkFailed: Boolean(result?.isError || result?.result?.hiddenRunFailure) });
+    }
+    return result;
   });
 
   on("turn.complete", async ($, e, next) => {
     const result = await next(e);
     if (!e.agentId) {
-      const answer = String(e.answer ?? "");
-      const mood = /\b(error|failed|exception)\b|실패|오류/i.test(answer) ? "error" : "done";
+      const { value } = await $.state.get(STATE);
+      const mood = value?.checkFailed ? "error" : "done";
       await saveState($, { mood });
       if (mood === "done") scheduleIdle($);
     }
