@@ -58,7 +58,7 @@ claude plugin marketplace remove claude-with-ditto
   | 대기 중 | ![대기 중](docs/images/idle.gif) | 세션을 시작했을 때, 작업 완료 10초 뒤 | 눈을 깜박이다 가끔 두리번거리거나 하품하고, 1분이 지나면 돌로 변해 잠듦 |
   | 생각 중 | ![생각 중](docs/images/thinking.gif) | 프롬프트를 보냈을 때, 파일 읽기, 테스트 실행 | 통통 튀고 물음표가 뜸 |
   | 함께 작업 중 | ![함께 작업 중](docs/images/working.gif) | 파일 수정, 그 밖의 명령 실행 | 노트북 앞에서 타이핑 |
-  | 오류 발견 | ![오류 발견](docs/images/error.gif) | 답변에 오류나 실패가 있을 때 | 물방울이 맺힘 |
+  | 오류 발견 | ![오류 발견](docs/images/error.gif) | 턴의 마지막 테스트·린트·빌드 명령이 실패했을 때 | 물방울이 맺힘 |
   | 작업 완료 | ![작업 완료](docs/images/done.gif) | Claude가 답을 마쳤을 때 | 별이 반짝임 |
 
 - 메타몽 옆에는 지금 상태와 한마디가 뜹니다.

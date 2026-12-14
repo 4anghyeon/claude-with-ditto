@@ -3,6 +3,8 @@ export type DittoState = {
   mood: DittoMood;
   lastMessage: string;
   lastTool?: string;
+  /** Whether the turn's last check command (test, lint, build...) failed. */
+  checkFailed?: boolean;
   /** The way Ditto faces; the sprites are drawn facing left. */
   facing?: "left" | "right";
   /** Where Ditto's eyes look. */

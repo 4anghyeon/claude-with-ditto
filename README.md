@@ -58,7 +58,7 @@ claude plugin marketplace remove claude-with-ditto
   | Idle | ![Idle](docs/images/idle.gif) | The session starts, 10 seconds after Done | Blinks, now and then looks around or yawns, and turns to stone to sleep after a minute |
   | Thinking | ![Thinking](docs/images/thinking.gif) | A prompt is sent, files are read, tests run | Hops, with a question mark |
   | Working | ![Working](docs/images/working.gif) | Files are edited, other commands run | Types on a laptop |
-  | Error | ![Error](docs/images/error.gif) | The answer mentions an error or a failure | Breaks into a sweat |
+  | Error | ![Error](docs/images/error.gif) | The turn's last test, lint or build command failed | Breaks into a sweat |
   | Done | ![Done](docs/images/done.gif) | Claude finishes its answer | Sparkles |
 
 - Next to Ditto are the state and a line from Ditto.
